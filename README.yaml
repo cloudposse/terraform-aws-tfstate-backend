@@ -190,5 +190,61 @@ usage: |2-
   }
   ```
 
+  The replica bucket must have versioning enabled. S3 replicates only objects written after the replication configuration exists; copy existing state with S3 Batch Replication.
+
+  #### Encrypted state (SSE-KMS)
+
+  S3 does not replicate SSE-KMS objects unless the rule opts in and names a key for the replicas. Set `s3_replica_kms_key_arn` to a customer managed key in the replica's Region. The module then adds both to the rule and lets the replication role decrypt the source objects and encrypt the replicas, scoped to S3 and to the two buckets.
+
+  ```hcl
+    sse_encryption         = "aws:kms"
+    s3_replication_enabled = true
+    s3_replica_bucket_arn  = "arn:aws:s3:::eg-test-terraform-tfstate-replica"
+    s3_replica_kms_key_arn = "arn:aws:kms:us-west-2:111111111111:key/00000000-0000-0000-0000-000000000000"
+  ```
+
+  If the source bucket uses a customer managed key, its key policy must also allow the replication role (output `s3_replication_role_arn`) to use `kms:Decrypt`.
+
+  #### Delete markers
+
+  Delete markers are replicated by default, so deleting a state object hides it in the replica too. Set `s3_replication_delete_marker_enabled = false` to keep the replica as an independent copy.
+
+  ### Lifecycle Rules
+
+  This module does not create a lifecycle configuration. A bucket can have only one, so add your own with the `s3_bucket_id` output.
+
+  Remove old state versions (current states are not changed):
+
+  ```hcl
+  resource "aws_s3_bucket_lifecycle_configuration" "tfstate" {
+    bucket = module.terraform_state_backend.s3_bucket_id
+
+    rule {
+      id     = "prune-noncurrent-versions"
+      status = "Enabled"
+      filter {}
+      noncurrent_version_expiration {
+        noncurrent_days           = 30
+        newer_noncurrent_versions = 90
+      }
+    }
+  }
+  ```
+
+  To also remove the state of destroyed workspaces, add a rule that expires small objects. An empty state is a few hundred bytes. Check the object sizes in your bucket before you set the limit. Versioning keeps the previous version, so you can restore it until the noncurrent rule removes it.
+
+  ```hcl
+    rule {
+      id     = "expire-empty-states"
+      status = "Enabled"
+      filter {
+        object_size_less_than = 512
+      }
+      expiration {
+        days = 30
+      }
+    }
+  ```
+
 include: []
 contributors: []
